@@ -90,7 +90,7 @@ import com.machiav3lli.backup.data.preferences.pref_maxLogLines
 import com.machiav3lli.backup.data.preferences.pref_trace
 import com.machiav3lli.backup.data.preferences.traceDebug
 import com.machiav3lli.backup.manager.handler.LogsHandler.Companion.logException
-import com.machiav3lli.backup.manager.handler.findBackups
+import com.machiav3lli.backup.manager.handler.findBackupsAndClean
 import com.machiav3lli.backup.ui.activities.NeoActivity
 import com.machiav3lli.backup.ui.compose.icons.Phosphor
 import com.machiav3lli.backup.ui.compose.icons.phosphor.ArrowUUpLeft
@@ -104,17 +104,17 @@ import com.machiav3lli.backup.ui.pages.TerminalText
 import com.machiav3lli.backup.ui.pages.logRel
 import com.machiav3lli.backup.ui.pages.supportInfoLogShare
 import com.machiav3lli.backup.utils.SystemUtils
-import com.machiav3lli.backup.utils.TraceUtils.trace
 import com.machiav3lli.backup.utils.recreateActivities
 import com.machiav3lli.backup.utils.restartApp
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.io.File
+
+// TODO break in parts
 
 @Composable
 fun SimpleButton(
@@ -165,6 +165,7 @@ fun TextInput(
     text: TextFieldValue,
     modifier: Modifier = Modifier,
     placeholder: String = "",
+    displayText: String? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     focusInitially: Boolean = false,
     submitEachChange: Boolean = false,
@@ -209,7 +210,8 @@ fun TextInput(
             .onFocusChanged { focusState ->
                 editing = focusState.isFocused
             },
-        value = input.value,
+        value = if (!editing && displayText != null) TextFieldValue(displayText)
+        else input.value,
         enabled = clickTextToEdit,
         placeholder = { Text(text = placeholder, color = Color.Gray) },
         singleLine = false,
@@ -294,6 +296,7 @@ fun TextInput(
     text: String,
     modifier: Modifier = Modifier,
     placeholder: String = "",
+    displayText: String? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     focusInitially: Boolean = false,
     submitEachChange: Boolean = false,
@@ -306,6 +309,7 @@ fun TextInput(
         text = textFieldValue,
         modifier = modifier,
         placeholder = placeholder,
+        displayText = displayText,
         trailingIcon = trailingIcon,
         focusInitially = focusInitially,
         submitEachChange = submitEachChange,
@@ -346,7 +350,7 @@ val devToolsTabs = listOf<Pair<String, @Composable () -> Any>>(
     "term" to { DevTerminalTab() },
     "devsett" to { DevSettingsTab() },
     "plugins" to { DevPluginsTab() },
-) + if (NeoApp.isDebug) listOf<Pair<String, @Composable () -> Any>>(
+) + if (!NeoApp.isRelease) listOf<Pair<String, @Composable () -> Any>>(
     //"refreshScreen" to { OABX.context.recreateActivities(); devToolsTab.value = "" },
     //"invBackupLoc" to { FileUtils.invalidateBackupLocation() ; devToolsTab.value = "" },
     //"updateAppTables" to { OABX.context.updateAppTables() ; devToolsTab.value = "" },
@@ -436,15 +440,15 @@ fun DevSettingsTab() {
                 }.filter { it.isNotEmpty() }
                 PrefsGroup(
                     prefs =
-                    Pref.prefGroups.values.flatten()
-                        .filter { pref ->
-                            pref.group !in listOf("persist", "kill") &&
-                                    alternates.any { alt ->
-                                        alt.all { key ->
-                                            pref.key.contains(key, ignoreCase = true)
+                        Pref.prefGroups.values.flatten()
+                            .filter { pref ->
+                                pref.group !in listOf("persist", "kill") &&
+                                        alternates.any { alt ->
+                                            alt.all { key ->
+                                                pref.key.contains(key, ignoreCase = true)
+                                            }
                                         }
-                                    }
-                        }.toPersistentList()
+                            }.toPersistentList()
                 )
             }
         }
@@ -772,7 +776,7 @@ val pref_renameDamagedToERROR = LaunchPref(
 ) {
     MainScope().launch(Dispatchers.IO) {
         NeoApp.beginBusy("renameDamagedToERROR")
-        NeoApp.context.findBackups(damagedOp = DamagedOp.RENAME)
+        NeoApp.context.findBackupsAndClean(DamagedOp.RENAME)
         devToolsTab.value = "infolog"
         NeoApp.endBusy("renameDamagedToERROR")
     }
@@ -784,7 +788,7 @@ val pref_undoDamagedToERROR = LaunchPref(
 ) {
     MainScope().launch(Dispatchers.IO) {
         NeoApp.beginBusy("undoDamagedToERROR")
-        NeoApp.context.findBackups(damagedOp = DamagedOp.UNDO)
+        NeoApp.context.findBackupsAndClean(DamagedOp.UNDO)
         devToolsTab.value = "infolog"
         NeoApp.endBusy("undoDamagedToERROR")
     }
@@ -796,7 +800,7 @@ val pref_deleteERROR = LaunchPref(
 ) {
     MainScope().launch(Dispatchers.IO) {
         NeoApp.beginBusy("deleteERROR")
-        NeoApp.context.findBackups(damagedOp = DamagedOp.DELETE)
+        NeoApp.context.findBackupsAndClean(DamagedOp.DELETE)
         devToolsTab.value = "infolog"
         NeoApp.endBusy("deleteERROR")
     }
@@ -837,22 +841,6 @@ val pref_loadPreferences = LaunchPref(
                 }
             }
         }
-    }
-}
-
-fun testOnStart() {
-    if (NeoApp.isDebug) {
-        if (1 == 0)
-            MainScope().launch(Dispatchers.Main) {
-                trace { "############################################################ testOnStart: waiting..." }
-                delay(3000)
-                trace { "############################################################ testOnStart: running..." }
-
-                //openFileManager(OABX.backupRoot)
-
-                //pref_savePreferences.onClick()
-                trace { "############################################################ testOnStart: end." }
-            }
     }
 }
 
@@ -1078,13 +1066,14 @@ fun DevTools(
             modifier = Modifier
                 .fillMaxSize()
         ) {
-            Row(modifier = Modifier
-                //.wrapContentSize()
-                .padding(8.dp, 4.dp, 8.dp, 0.dp)
-                .combinedClickable(
-                    onClick = { expanded.value = false },
-                    onLongClick = { tab = "" }
-                )
+            Row(
+                modifier = Modifier
+                    //.wrapContentSize()
+                    .padding(8.dp, 4.dp, 8.dp, 0.dp)
+                    .combinedClickable(
+                        onClick = { expanded.value = false },
+                        onLongClick = { tab = "" }
+                    )
             ) {
                 Box(
                     modifier = Modifier

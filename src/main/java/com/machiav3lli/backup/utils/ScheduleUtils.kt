@@ -21,7 +21,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.icu.util.Calendar
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,42 +53,51 @@ import kotlinx.coroutines.launch
 import org.koin.java.KoinJavaComponent.get
 import timber.log.Timber
 import java.time.LocalTime
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
+import kotlin.time.Duration.Companion.milliseconds
 
-fun calcRuntimeDiff(schedule: Schedule): Pair<Long, Long> {
+fun calcRuntimeDiff(
+    schedule: Schedule,
+    nowMs: Long = SystemUtils.now,
+    fakeMin: Int = pref_fakeScheduleMin.value,
+): Pair<Long, Long> {
     val now = Calendar.getInstance()
+    now.timeInMillis = nowMs
     val c = Calendar.getInstance()
+    c.timeInMillis = schedule.timePlaced
     var nIncrements = 0
 
-    val fakeMin = pref_fakeScheduleMin.value
     if (fakeMin > 1) {
         //c[Calendar.HOUR_OF_DAY] = schedule.timeHour
         c[Calendar.MINUTE] = (c[Calendar.MINUTE] / fakeMin + 1) * fakeMin % 60
         c[Calendar.SECOND] = 0
         c[Calendar.MILLISECOND] = 0
-        while (c.before(now)) {
+        do {
             c.add(Calendar.MINUTE, fakeMin)
             nIncrements++
-        }
+        } while (!c.after(now))
         traceSchedule { "[${schedule.id}] added $nIncrements * ${schedule.interval} min" }
     } else if (fakeMin == 1) {
         //c[Calendar.HOUR_OF_DAY] = schedule.timeHour
         c[Calendar.MINUTE] = schedule.timeHour
         c[Calendar.SECOND] = schedule.timeMinute
         c[Calendar.MILLISECOND] = 0
-        while (c.before(now)) {
+        do {
             c.add(Calendar.HOUR, schedule.interval)
             nIncrements++
-        }
+        } while (!c.after(now))
         traceSchedule { "[${schedule.id}] added $nIncrements * ${schedule.interval} hours" }
     } else {
         c[Calendar.HOUR_OF_DAY] = schedule.timeHour
         c[Calendar.MINUTE] = schedule.timeMinute
         c[Calendar.SECOND] = 0
         c[Calendar.MILLISECOND] = 0
-        while (c.before(now)) {
-            c.add(Calendar.DAY_OF_MONTH, schedule.interval)
+        c.add(Calendar.DAY_OF_MONTH, schedule.interval)
+        nIncrements++
+        while (!c.after(now)) {
+            c.add(Calendar.DAY_OF_MONTH, 1)
             nIncrements++
         }
         traceSchedule { "[${schedule.id}] added $nIncrements * ${schedule.interval} days" }
@@ -110,7 +118,7 @@ fun calcRuntimeDiff(schedule: Schedule): Pair<Long, Long> {
 }
 
 const val updateInterval = 1_000L
-val useSeconds = updateInterval < 60_000
+const val useSeconds = updateInterval < 60_000
 
 fun calcTimeLeft(schedule: Schedule): Pair<String, String> {
     var absTime = ""
@@ -139,7 +147,7 @@ fun calcTimeLeft(schedule: Schedule): Pair<String, String> {
 fun Schedule.timeLeft(): StateFlow<Pair<String, String>> = flow {
     while (true) {
         if (this@timeLeft.enabled) emit(calcTimeLeft(this@timeLeft))
-        delay(updateInterval)
+        delay(updateInterval.milliseconds)
     }
 }
     .stateIn(
@@ -195,7 +203,7 @@ suspend fun scheduleNextAlarm(context: Context, scheduleId: Long, rescheduleBool
                         scheduleRepo.update(schedule)
                         val message = "timeLeft < 1 min -> set schedule $schedule"
                         traceSchedule { "[${schedule.id}] **************************************** $message" }
-                        if (NeoApp.isDebug || NeoApp.isHg42 || pref_autoLogSuspicious.value)
+                        if (!NeoApp.isRelease || pref_autoLogSuspicious.value)
                             textLog(
                                 listOf(
                                     message,
@@ -206,11 +214,7 @@ suspend fun scheduleNextAlarm(context: Context, scheduleId: Long, rescheduleBool
                 }
 
                 val hasPermission: Boolean =
-                    if (Android.minSDK(Build.VERSION_CODES.S)) {
-                        alarmManager.canScheduleExactAlarms()
-                    } else {
-                        true
-                    }
+                    !Android.minSDK(Build.VERSION_CODES.S) || alarmManager.canScheduleExactAlarms()
 
                 val pendingIntent = context.createPendingIntent(scheduleId, schedule.name)
 
@@ -356,7 +360,7 @@ fun Context.getStartScheduleMessage(
             )
         }"
     )
-    // TODO list the CL packages
+    // TODO enlist the CL packages
     .append(
         "\n" + getString(
             R.string.sched_customlist_dialog_message,
@@ -366,7 +370,7 @@ fun Context.getStartScheduleMessage(
             ) else getString(R.string.dialogNo)
         )
     )
-    // TODO list the BL packages
+    // TODO enlist the BL packages
     .append(
         "\n" + getString(
             R.string.sched_blocklist_dialog_message,

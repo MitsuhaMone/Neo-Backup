@@ -18,7 +18,6 @@ data class MainState(
     val updatedPackages: PersistentList<Package> = persistentListOf(),
     val blocklist: PersistentSet<String> = persistentSetOf(),
     val searchQuery: String = "",
-    val sortFilter: SortFilterModel = SortFilterModel(),
     val selection: PersistentSet<String> = persistentSetOf(),
 )
 
@@ -46,5 +45,6 @@ data class AppState(
     val pkg: Package? = null,
     val backups: List<Backup> = emptyList(),
     val appExtras: AppExtras = AppExtras(),
-    val allTags: Set<String> = emptySet()
+    val allTags: PersistentSet<String> = persistentSetOf(),
+    val suggestionTags: PersistentSet<String> = persistentSetOf(),
 )

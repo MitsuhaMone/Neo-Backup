@@ -29,7 +29,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.machiav3lli.backup.ALT_MODE_APK
 import com.machiav3lli.backup.ALT_MODE_BOTH
 import com.machiav3lli.backup.ALT_MODE_DATA
@@ -75,8 +75,8 @@ fun BatchPage(
     viewModel: BatchVM,
     backupBoolean: Boolean
 ) {
-    val main = LocalActivity.current as NeoActivity
-    val state by viewModel.state.collectAsState()
+    val neoActivity = LocalActivity.current as NeoActivity
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val openBatchDialog = remember { mutableStateOf(false) }
     val openBlocklist = retain { mutableStateOf(false) }
 
@@ -130,7 +130,7 @@ fun BatchPage(
                         positive = true,
                         fullWidth = true,
                     ) {
-                        main.navigateSortFilterSheet(
+                        neoActivity.navigateSortFilterSheet(
                             if (backupBoolean) NavItem.Backup
                             else NavItem.Restore
                         )
@@ -149,57 +149,57 @@ fun BatchPage(
             ) {
                 Row(
                     modifier = Modifier.padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StateChip(
-                        icon = Phosphor.DiamondsFour,
-                        text = stringResource(id = R.string.all_apk),
-                        checked = allApkChecked,
-                        color = ColorAPK,
-                    ) {
-                        val checkBoolean = !allApkChecked
-                        when {
-                            checkBoolean -> state.filteredPackages
-                                .filter { (backupBoolean && !it.isSpecial) || it.latestBackup?.hasApk == true }
-                                .map(Package::packageName)
-                                .forEach {
-                                    viewModel.apkBackupCheckedList[it] = 0
-                                }
+                    Row {
+                        StateChip(
+                            icon = Phosphor.DiamondsFour,
+                            text = stringResource(id = R.string.all_apk),
+                            checked = allApkChecked,
+                            color = ColorAPK,
+                        ) { checkBoolean ->
+                            when {
+                                checkBoolean -> state.filteredPackages
+                                    .filter { (backupBoolean && !it.isSpecial) || it.latestBackup?.hasApk == true }
+                                    .map(Package::packageName)
+                                    .forEach {
+                                        viewModel.apkBackupCheckedList[it] = 0
+                                    }
 
-                            else         -> state.filteredPackages
-                                .filter { backupBoolean || it.latestBackup?.hasApk == true }
-                                .map(Package::packageName)
-                                .forEach {
-                                    viewModel.apkBackupCheckedList[it] = -1
-                                }
+                                else         -> state.filteredPackages
+                                    .filter { backupBoolean || it.latestBackup?.hasApk == true }
+                                    .map(Package::packageName)
+                                    .forEach {
+                                        viewModel.apkBackupCheckedList[it] = -1
+                                    }
+                            }
                         }
-                    }
-                    StateChip(
-                        icon = Phosphor.HardDrives,
-                        text = stringResource(id = R.string.all_data),
-                        checked = allDataChecked,
-                        color = ColorData,
-                    ) {
-                        val checkBoolean = !allDataChecked
-                        when {
-                            checkBoolean -> state.filteredPackages
-                                .filter { backupBoolean || it.latestBackup?.hasData == true }
-                                .map(Package::packageName)
-                                .forEach {
-                                    viewModel.dataBackupCheckedList[it] = 0
-                                }
+                        StateChip(
+                            icon = Phosphor.HardDrives,
+                            text = stringResource(id = R.string.all_data),
+                            checked = allDataChecked,
+                            color = ColorData,
+                        ) { checkBoolean ->
+                            when {
+                                checkBoolean -> state.filteredPackages
+                                    .filter { backupBoolean || it.latestBackup?.hasData == true }
+                                    .map(Package::packageName)
+                                    .forEach {
+                                        viewModel.dataBackupCheckedList[it] = 0
+                                    }
 
-                            else         -> state.filteredPackages
-                                .filter { backupBoolean || it.latestBackup?.hasData == true }
-                                .map(Package::packageName)
-                                .forEach {
-                                    viewModel.dataBackupCheckedList[it] = -1
-                                }
+                                else         -> state.filteredPackages
+                                    .filter { backupBoolean || it.latestBackup?.hasData == true }
+                                    .map(Package::packageName)
+                                    .forEach {
+                                        viewModel.dataBackupCheckedList[it] = -1
+                                    }
+                            }
                         }
                     }
                     RoundButton(icon = Phosphor.Nut) {
-                        main.navigateBatchPrefsSheet(backupBoolean)
+                        neoActivity.navigateBatchPrefsSheet(backupBoolean)
                     }
                     ActionButton(
                         text = stringResource(id = if (backupBoolean) R.string.backup else R.string.restore),
@@ -275,12 +275,12 @@ fun BatchPage(
                 selectedData = selectedData,
                 onDismiss = { openBatchDialog.value = false },
             ) {
-                if (pref_singularBackupRestore.value && !backupBoolean) main.startBatchRestoreAction(
+                if (pref_singularBackupRestore.value && !backupBoolean) neoActivity.startBatchRestoreAction(
                     selectedPackageNames = selectedPackageNames,
                     selectedApk = selectedApk,
                     selectedData = selectedData,
                 )
-                else main.startBatchAction(
+                else neoActivity.startBatchAction(
                     backupBoolean,
                     selectedPackageNames = selectedPackageNames,
                     selectedModes = selectedPackageNames.map { pn ->

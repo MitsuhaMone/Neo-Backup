@@ -21,8 +21,11 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.provider.DocumentsContract
 import androidx.biometric.BiometricManager
+import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -32,14 +35,12 @@ import com.machiav3lli.backup.PREFS_LANGUAGES_SYSTEM
 import com.machiav3lli.backup.PREFS_SHARED_PRIVATE
 import com.machiav3lli.backup.R
 import com.machiav3lli.backup.config.BuildConfig
+import com.machiav3lli.backup.data.entity.NeoTheme
 import com.machiav3lli.backup.data.entity.StorageFile
 import com.machiav3lli.backup.manager.handler.LogsHandler.Companion.logException
 import com.machiav3lli.backup.manager.tasks.RefreshBackupsWorker
 import com.machiav3lli.backup.ui.pages.persist_salt
 import com.machiav3lli.backup.ui.pages.pref_allowDowngrade
-import com.machiav3lli.backup.ui.pages.pref_appAccentColor
-import com.machiav3lli.backup.ui.pages.pref_appSecondaryColor
-import com.machiav3lli.backup.ui.pages.pref_appTheme
 import com.machiav3lli.backup.ui.pages.pref_backupDeviceProtectedData
 import com.machiav3lli.backup.ui.pages.pref_backupExternalData
 import com.machiav3lli.backup.ui.pages.pref_backupMediaData
@@ -53,6 +54,7 @@ import com.machiav3lli.backup.ui.pages.pref_enableSpecialBackups
 import com.machiav3lli.backup.ui.pages.pref_encryption_mode
 import com.machiav3lli.backup.ui.pages.pref_giveAllPermissions
 import com.machiav3lli.backup.ui.pages.pref_languages
+import com.machiav3lli.backup.ui.pages.pref_neoTheme
 import com.machiav3lli.backup.ui.pages.pref_password
 import com.machiav3lli.backup.ui.pages.pref_pathBackupFolder
 import com.machiav3lli.backup.ui.pages.pref_pgpPasscode
@@ -61,6 +63,10 @@ import com.machiav3lli.backup.ui.pages.pref_restoreExternalData
 import com.machiav3lli.backup.ui.pages.pref_restoreMediaData
 import com.machiav3lli.backup.ui.pages.pref_restoreObbData
 import com.machiav3lli.backup.ui.pages.pref_shadowRootFile
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
@@ -99,6 +105,9 @@ fun isPasswordEncryptionEnabled(): Boolean =
 
 fun isPGPEncryptionEnabled(): Boolean =
     pref_encryption_mode.value == ENCRYPTION.PGP.ordinal && getEncryptionPassword().isNotEmpty()
+
+fun isPGPModeEnabled(): Boolean =
+    pref_encryption_mode.value == ENCRYPTION.PGP.ordinal
 
 fun getEncryptionPassword(): String = when (pref_encryption_mode.value) {
     ENCRYPTION.PASSWORD.ordinal -> pref_password.value
@@ -147,6 +156,79 @@ fun backupFolderExists(uri: String? = null): Boolean {
     }
     return false
 }
+
+fun String.toReadableLocation(context: Context): String {
+    if (isBlank())
+        return this
+    val uri = runCatching { toUri() }.getOrNull()
+        ?: return getFilesystemLocation(context, this)
+    return try {
+        when (uri.scheme?.lowercase(Locale.ROOT)) {
+            "content"    -> uri.getDocumentLocation(context) ?: this
+            "file", null -> uri.path?.let { getFilesystemLocation(context, it) } ?: this
+            else         -> this
+        }
+    } catch (_: Throwable) {
+        this
+    }
+}
+
+private fun Uri.getDocumentLocation(context: Context): String? {
+    val documentId =
+        runCatching { DocumentsContract.getTreeDocumentId(this) }.getOrNull()
+            ?: runCatching { DocumentsContract.getDocumentId(this) }.getOrNull()
+            ?: return null
+    if (documentId.startsWith("raw:")) // some providers report raw paths (e.g. downloads)
+        return getFilesystemLocation(context, documentId.removePrefix("raw:"))
+    if (documentId.startsWith("/"))
+        return getFilesystemLocation(context, documentId)
+    val volume = documentId.substringBefore(':', "")
+    val subPath = documentId.substringAfter(':', "").trim('/')
+    val volumeRoot = getVolumeLabel(context, volume) ?: return null
+    return if (subPath.isEmpty()) volumeRoot else "$volumeRoot/$subPath"
+}
+
+private fun getVolumeLabel(context: Context, volume: String): String? {
+    if (volume.isEmpty())
+        return null
+    val isPrimary = volume.lowercase(Locale.ROOT) in setOf("primary", "home")
+    val storageVolume = getStorageVolumes(context).firstOrNull {
+        if (isPrimary)
+            it.isPrimary
+        else
+            it.uuid?.equals(volume, ignoreCase = true) == true
+    }
+    storageVolume?.let { return it.getDescription(context) }
+    return when {
+        isPrimary                              -> "/storage/emulated/0"
+        volume.length == 9 && volume[4] == '-' -> "/storage/$volume"
+        else                                   -> null
+    }
+}
+
+private fun getFilesystemLocation(context: Context, path: String): String {
+    val normalized = path.trimEnd('/')
+    getStorageVolumes(context).forEach { storageVolume ->
+        val roots = buildList {
+            if (storageVolume.isPrimary)
+                addAll(listOf("/storage/emulated/0", "/storage/self/primary", "/sdcard"))
+            storageVolume.uuid?.let { uuid ->
+                add("/storage/$uuid")
+                add("/mnt/media_rw/$uuid")
+            }
+        }
+        roots.firstOrNull { normalized == it || normalized.startsWith("$it/") }?.let { root ->
+            return storageVolume.getDescription(context) + normalized.removePrefix(root)
+        }
+    }
+    return path
+}
+
+private fun getStorageVolumes(context: Context): List<StorageVolume> =
+    (context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager)
+        ?.storageVolumes
+        ?.toList()
+        ?: emptyList()
 
 fun setBackupDir(uri: Uri): String {
     val fullUri = try {
@@ -214,22 +296,10 @@ val isAllowDowngrade: Boolean
 
 class StorageLocationNotConfiguredException : Exception("Storage Location has not been configured")
 
-var styleTheme: Int
-    get() = pref_appTheme.value
+var styleTheme: NeoTheme
+    get() = pref_neoTheme.value
     set(value) {
-        pref_appTheme.value = value
-    }
-
-var stylePrimary: Int
-    get() = pref_appAccentColor.value
-    set(value) {
-        pref_appAccentColor.value = value
-    }
-
-var styleSecondary: Int
-    get() = pref_appSecondaryColor.value
-    set(value) {
-        pref_appSecondaryColor.value = value
+        pref_neoTheme.value = value
     }
 
 var language: String
@@ -273,3 +343,38 @@ private fun translateLocale(locale: Locale): String {
         "($country)" else ""))
 }
 
+
+fun <T> defaultToJson(value: T?): JsonElement = when (value) {
+    null       -> JsonNull
+    is Boolean -> JsonPrimitive(value)
+    is Int     -> JsonPrimitive(value)
+    is Long    -> JsonPrimitive(value)
+    is Double  -> JsonPrimitive(value)
+    is String  -> JsonPrimitive(value)
+    is Set<*>  -> JsonArray(value.map { JsonPrimitive(it?.toString() ?: "") })
+    else       -> JsonPrimitive(value?.toString() ?: "")
+}
+
+fun <T> defaultFromJson(element: JsonElement): T? = when (element) {
+    is JsonPrimitive
+         -> parseJsonPrimitive(element.content) as T?
+
+    is JsonArray
+         -> element.mapNotNull { (it as? JsonPrimitive)?.content }
+        .toSet() as T
+
+    else -> null
+}
+
+private fun parseJsonPrimitive(content: Any?): Any? = when (content) {
+    null       -> null
+    is Boolean -> content
+    is Number  -> content
+    is String  -> content.toBooleanStrictOrNull()
+        ?: content.toIntOrNull()
+        ?: content.toLongOrNull()
+        ?: content.toDoubleOrNull()
+        ?: content
+
+    else       -> null
+}

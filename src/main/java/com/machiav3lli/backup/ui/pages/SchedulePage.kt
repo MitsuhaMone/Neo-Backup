@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -35,7 +34,6 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,9 +92,9 @@ import com.machiav3lli.backup.utils.getStartScheduleMessage
 import com.machiav3lli.backup.utils.specialBackupsEnabled
 import com.machiav3lli.backup.utils.timeLeft
 import com.machiav3lli.backup.viewmodels.ScheduleVM
+import kotlinx.collections.immutable.toPersistentList
 import java.time.LocalTime
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SchedulePage(
     scheduleId: Long,
@@ -108,7 +106,7 @@ fun SchedulePage(
     val dialogProps: MutableState<Pair<DialogMode, Schedule>> = remember {
         mutableStateOf(Pair(DialogMode.NONE, Schedule()))
     }
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(scheduleId) {
         viewModel.setSchedule(scheduleId)
@@ -132,7 +130,9 @@ fun SchedulePage(
                     colors = ListItemDefaults.colors(
                         containerColor = Color.Transparent,
                     ),
-                    headlineContent = {
+                    shapes = ListItemDefaults.shapes(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = {
                         TextEditBlock(
                             initText = schedule.name,
                             label = stringResource(R.string.sched_name),
@@ -247,7 +247,7 @@ fun SchedulePage(
                             list = if (specialBackupsEnabled) mainFilterChipItems
                             else mainFilterChipItemsSansSpecial,
                             selectedFlags = schedule.filter
-                        ) { flags, flag ->
+                        ) { flags, _ ->
                             refresh(
                                 schedule.copy(filter = flags),
                                 false,
@@ -452,7 +452,7 @@ fun SchedulePage(
                         -> IntPickerDialogUI(
                         value = schedule.interval,
                         defaultValue = 1,
-                        entries = (1..30).toList(),
+                        entries = (1..30).toPersistentList(),
                         openDialogCustom = openDialog,
                     ) {
                         refresh(

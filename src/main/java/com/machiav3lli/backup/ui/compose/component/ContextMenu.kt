@@ -61,6 +61,10 @@ import com.machiav3lli.backup.ui.compose.icons.phosphor.X
 import com.machiav3lli.backup.ui.pages.pref_fixNavBarOverlap
 import com.machiav3lli.backup.utils.SystemUtils.numCores
 import com.machiav3lli.backup.utils.SystemUtils.runParallel
+import kotlinx.collections.immutable.PersistentList
+import kotlinx.collections.immutable.PersistentSet
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -70,6 +74,7 @@ import kotlinx.coroutines.yield
 import org.koin.compose.koinInject
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 const val logEachN = 1000L
 
@@ -165,7 +170,7 @@ fun TextInputMenuItem(
     val textFieldFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(textFieldFocusRequester) {
-        delay(100)
+        delay(100.milliseconds)
         textFieldFocusRequester.requestFocus()
     }
 
@@ -214,9 +219,9 @@ fun TextInputMenuItem(
 @Composable
 fun Selections(
     action: MenuAction,
-    selection: Set<String> = emptySet(),
-    blocklist: Set<String> = emptySet(),
-    schedules: List<Schedule> = emptyList(),
+    selection: PersistentSet<String> = persistentSetOf(),
+    blocklist: PersistentSet<String> = persistentSetOf(),
+    schedules: PersistentList<Schedule> = persistentListOf(),
     onUpdateBlocklist: (Set<String>) -> Unit = {},
     onUpdateSchedule: (Schedule) -> Unit = {},
     onAction: (Set<String>) -> Unit = {},
@@ -303,8 +308,6 @@ fun Selections(
                                         onAction(selection)
                                     }
                                 }
-
-                                else           -> {}
                             }
                         }
                     )
@@ -334,8 +337,6 @@ fun Selections(
                                         onAction(selection)
                                     }
                                 }
-
-                                else           -> {}
                             }
                         }
                     )
@@ -353,16 +354,13 @@ fun Selections(
             onClick = {
                 when (action) {
                     MenuAction.GET -> {
-                        val newSelection = blocklist
-                        onAction(newSelection)
+                        onAction(blocklist)
                     }
 
                     MenuAction.PUT -> {
                         onUpdateBlocklist(selection.toSet())
                         onAction(selection)
                     }
-
-                    else           -> {}
                 }
             }
         )
@@ -371,8 +369,8 @@ fun Selections(
 
 @Composable
 fun SelectionGetMenu(
-    blocklist: Set<String>,
-    schedules: List<Schedule>,
+    blocklist: PersistentSet<String>,
+    schedules: PersistentList<Schedule>,
     onAction: (Set<String>) -> Unit = {},
 ) {
     Selections(
@@ -385,9 +383,9 @@ fun SelectionGetMenu(
 
 @Composable
 fun SelectionPutMenu(
-    selection: Set<String>,
-    blocklist: Set<String>,
-    schedules: List<Schedule>,
+    selection: PersistentSet<String>,
+    blocklist: PersistentSet<String>,
+    schedules: PersistentList<Schedule>,
     onUpdateBlocklist: (Set<String>) -> Unit,
     onUpdateSchedule: (Schedule) -> Unit,
     onAction: () -> Unit = {},
@@ -396,7 +394,7 @@ fun SelectionPutMenu(
     val name = remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    NeoApp.backupRoot?.let { backupRoot ->
+    NeoApp.backupRoot?.let { _ ->
         TextInputMenuItem(
             text = name.value,
             placeholder = "new selection name",
@@ -489,8 +487,7 @@ fun launchPackagesAction(
     }
 }
 
-suspend fun forEachPackage(
-    packages: List<Package>,
+suspend fun List<Package>.forEachPackage(
     action: String,
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
@@ -498,23 +495,24 @@ suspend fun forEachPackage(
     parallel: Boolean = true,
     todo: suspend (p: Package) -> Unit = {},
 ) {
+    suspend fun job(p: Package) {
+        if (select == true && selection.contains(p.packageName))
+            toggleSelection(p.packageName)
+        traceContextMenu { "$action ${p.packageName}" }
+        todo(p)
+    }
+
     if (parallel) {
-        runParallel(packages, scope = menuScope, pool = menuPool) {
-            if (select == true && selection.contains(it.packageName))
-                toggleSelection(it.packageName)
-            traceContextMenu { "$action ${it.packageName}" }
-            todo(it)
+        runParallel(this, scope = menuScope, pool = menuPool) {
+            job(it)
             select?.let { selected ->
                 if (selected != selection.contains(it.packageName))
                     toggleSelection(it.packageName)
             }
         }
     } else {
-        packages.forEach {
-            if (select == true && selection.contains(it.packageName))
-                toggleSelection(it.packageName)
-            traceContextMenu { "$action ${it.packageName}" }
-            todo(it)
+        this.forEach {
+            job(it)
             yield()
             select?.let { selected ->
                 if (selected != selection.contains(it.packageName))
@@ -524,9 +522,7 @@ suspend fun forEachPackage(
     }
 }
 
-fun launchEachPackage(
-    // TODO revamp
-    packages: List<Package>,
+fun List<Package>.launchEachPackage(
     action: String,
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
@@ -535,8 +531,7 @@ fun launchEachPackage(
     todo: suspend (p: Package) -> Unit = {},
 ) {
     launchPackagesAction(action) {
-        forEachPackage(
-            packages = packages,
+        this.forEachPackage(
             action = action,
             selection = selection,
             toggleSelection = toggleSelection,
@@ -570,7 +565,7 @@ fun launchEnable(
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
 ) {
-    launchEachPackage(packages, "enable", selection, toggleSelection, parallel = false) {
+    packages.launchEachPackage("enable", selection, toggleSelection, parallel = false) {
         val users = listOf(currentProfile.toString())
         //runAsRoot("pm enable ${it.packageName}")
         ShellCommands.enableDisable(users, it.packageName, true)
@@ -583,7 +578,7 @@ fun launchDisable(
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
 ) {
-    launchEachPackage(packages, "disable", selection, toggleSelection, parallel = false) {
+    packages.launchEachPackage("disable", selection, toggleSelection, parallel = false) {
         val users = listOf(currentProfile.toString())
         //runAsRoot("pm disable ${it.packageName}")
         ShellCommands.enableDisable(users, it.packageName, false)
@@ -596,7 +591,7 @@ fun launchUninstall(
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
 ) {
-    launchEachPackage(packages, "uninstall", selection, toggleSelection, parallel = false) {
+    packages.launchEachPackage("uninstall", selection, toggleSelection, parallel = false) {
         val users = listOf(currentProfile.toString())
         //runAsRoot("pm uninstall ${it.packageName}")
         ShellCommands.uninstall(users, it.packageName, it.apkPath, it.dataPath, it.isSystem)
@@ -609,7 +604,7 @@ fun launchDeleteBackups(
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
 ) {
-    launchEachPackage(packages.withBackups(), "delete backups", selection, toggleSelection) {
+    packages.withBackups().launchEachPackage("delete backups", selection, toggleSelection) {
         it.deleteAllBackups()
         Package.invalidateCacheForPackage(it.packageName)
     }
@@ -620,7 +615,7 @@ fun launchLimitBackups(
     selection: Set<String>,
     toggleSelection: (String) -> Unit,
 ) {
-    launchEachPackage(packages.withBackups(), "limit backups", selection, toggleSelection) {
+    packages.withBackups().launchEachPackage("limit backups", selection, toggleSelection) {
         BackupRestoreHelper.housekeepingPackageBackups(it)
         Package.invalidateCacheForPackage(it.packageName)
     }
@@ -630,23 +625,22 @@ fun launchLimitBackups(
 fun MainPackageContextMenu(
     expanded: MutableState<Boolean>,
     packageItem: Package?,
-    productsList: List<Package>,
-    selection: Set<String>,
-    blocklist: Set<String>,
-    schedules: List<Schedule>,
+    productsList: PersistentList<Package>,
+    selection: PersistentSet<String>,
+    blocklist: PersistentSet<String>,
+    schedules: PersistentList<Schedule>,
     toggleSelection: (String) -> Unit,
     onUpdateBlocklist: (Set<String>) -> Unit,
     onUpdateSchedule: (Schedule) -> Unit,
     openSheet: (Package) -> Unit = {},
 ) {
-    val visible = productsList
     val activity = LocalActivity.current as NeoActivity
 
     fun List<Package>.selected() = filter { selection.contains(it.packageName) }
 
-    val selectedVisible by remember { mutableStateOf(visible.selected()) }   // freeze selection
+    val selectedVisible by remember { mutableStateOf(productsList.selected()) }   // freeze selection
 
-    val subMenu = remember {                                    //TODO hg42 var/by ???
+    val subMenu = remember {
         mutableStateOf<(@Composable () -> Unit)?>(null)
     }
     subMenu.value?.let { it() }
@@ -678,7 +672,7 @@ fun MainPackageContextMenu(
         onDismissRequest = { expanded.value = false }
     ) {
 
-        if (NeoApp.isDebug) {
+        if (!NeoApp.isRelease) {
             val number = remember { mutableIntStateOf(0) }
             DropdownMenuItem(
                 text = { Text("test = ${number.intValue}") },
@@ -724,7 +718,7 @@ fun MainPackageContextMenu(
             text = { Text("Select Visible") },
             onClick = {
                 expanded.value = false
-                (visible.map { it.packageName }.toSet() - selection).forEach {
+                (productsList.map { it.packageName }.toSet() - selection).forEach {
                     toggleSelection(it)
                 }
             }
@@ -734,7 +728,7 @@ fun MainPackageContextMenu(
             text = { Text("Deselect Visible") },
             onClick = {
                 expanded.value = false
-                visible.map { it.packageName }.toSet()
+                productsList.map { it.packageName }.toSet()
                     .intersect(selection)
                     .forEach {
                         toggleSelection(it)
@@ -746,7 +740,7 @@ fun MainPackageContextMenu(
             text = { Text("Deselect Not Visible") },
             onClick = {
                 expanded.value = false
-                (selection - visible.map { it.packageName }.toSet()).forEach {
+                (selection - productsList.map { it.packageName }.toSet()).forEach {
                     toggleSelection(it)
                 }
             }

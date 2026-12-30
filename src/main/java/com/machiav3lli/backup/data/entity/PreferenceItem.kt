@@ -2,6 +2,7 @@ package com.machiav3lli.backup.data.entity
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,7 @@ import com.machiav3lli.backup.ui.compose.component.ListPreference
 import com.machiav3lli.backup.ui.compose.component.PasswordPreference
 import com.machiav3lli.backup.ui.compose.component.StringEditPreference
 import com.machiav3lli.backup.ui.compose.component.StringPreference
+import com.machiav3lli.backup.ui.compose.component.SuCommandPreference
 import com.machiav3lli.backup.ui.pages.publicPreferences
 import com.machiav3lli.backup.utils.getDefaultSharedPreferences
 import com.machiav3lli.backup.utils.getPrivateSharedPrefs
@@ -29,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 // hg42:
 
@@ -66,15 +69,15 @@ open class Pref(
     val defaultValue: Any? = null,
     @StringRes val titleId: Int,
     @StringRes val summaryId: Int,
-    var summary: String? = null,
+    val summary: String? = null,
     val UI: PrefUI? = null,
     val icon: ImageVector? = null,
-    var iconTint: ((Pref) -> Color)? = null,
+    val iconTint: ((Pref) -> Color)? = null,
     val enableIf: (() -> Boolean)? = null,
     val onChanged: (suspend (Pref) -> Unit)? = null,
     var group: String = "",
 ) {
-    var dirty = mutableStateOf(false)
+    val dirty = mutableStateOf(false)
 
     init {
         try {
@@ -109,7 +112,7 @@ open class Pref(
                 pref.onChanged?.let { onChanged ->
                     CoroutineScope(Dispatchers.Main).launch {
                         while (prefTransactionRunning > 0)
-                            delay(500)
+                            delay(500.milliseconds)
                         tracePrefs { "pref changed: ${pref.dirty} ${pref.key} -> ${pref}" }
                         onChanged(pref)
                         //delay(200)
@@ -172,12 +175,12 @@ open class Pref(
             Regex("""\\(.)""")      // blacklist, only escape those that are necessary
 
         fun escape(value: String): String {
-            return value.replace(toBeEscaped) {
-                when (it.value) {
+            return value.replace(toBeEscaped) { match ->
+                when (match.value) {
                     "\n" -> "\\n"
                     "\r" -> "\\r"
                     "\t" -> "\\t"
-                    else -> "\\${it.value}"
+                    else -> "\\${match.value}"
                 }
             }
         }
@@ -318,15 +321,15 @@ class BooleanPref(
     enableIf = enableIf,
     onChanged = onChanged
 ) {
-    var state: Boolean? by mutableStateOf(null)
+    val state: MutableState<Boolean?> = mutableStateOf(null)
     var value: Boolean
         get() {
-            if (state == null)
-                state = prefFlag(key, defaultValue as Boolean, private)
-            return state!!
+            if (state.value == null)
+                state.value = prefFlag(key, defaultValue as Boolean, private)
+            return state.value!!
         }
         set(value) {
-            state = value
+            state.value = value
             setPrefFlag(key, value, private)
         }
 
@@ -545,6 +548,34 @@ class ListPref(
     onChanged = onChanged
 )
 
+class SuCommandPref(
+    key: String,
+    private: Boolean = true,
+    defaultValue: String,
+    @StringRes titleId: Int = -1,
+    @StringRes summaryId: Int = -1,
+    summary: String? = null,
+    UI: PrefUI? = null,
+    icon: ImageVector? = null,
+    iconTint: ((Pref) -> Color)? = null,
+    enableIf: (() -> Boolean)? = null,
+    onChanged: ((Pref) -> Unit)? = null,
+) : StringPref(
+    key = key,
+    private = private,
+    defaultValue = defaultValue,
+    titleId = titleId,
+    summaryId = summaryId,
+    summary = summary,
+    UI = UI ?: { pref, onDialogUI, index, groupSize ->
+        SuCommandPreference(pref = pref as SuCommandPref, index = index, groupSize = groupSize)
+    },
+    icon = icon,
+    iconTint = iconTint,
+    enableIf = enableIf,
+    onChanged = onChanged
+)
+
 class EnumPref(
     key: String,
     private: Boolean = false,
@@ -593,7 +624,6 @@ class EnumPref(
     override fun toString(): String = value.toString()
 }
 
-
 class LinkPref(
     key: String,
     private: Boolean = false,
@@ -618,7 +648,6 @@ class LinkPref(
     enableIf = enableIf,
     onChanged = onChanged
 )
-
 
 class LaunchPref(
     key: String,
